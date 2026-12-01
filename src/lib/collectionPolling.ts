@@ -22,7 +22,52 @@ export interface CollectionPollerOptions {
   onState: (state: AppState) => void;
   onVisitorExperience?: (evidence: CruxPageEvidence[]) => void;
   fetchFn?: typeof fetch;
+  /**
+   * A single interval for both phases, for a caller that needs one rate.
+   *
+   * The default is a backoff rather than one number: see `collectionPollInterval`.
+   */
   intervalMs?: number;
+  /** The interval while a run is young. Default 3 seconds. */
+  initialIntervalMs?: number;
+  /** The interval after the backoff window. Default 15 seconds. */
+  steadyIntervalMs?: number;
+  /** How long the initial interval lasts. Default 30 seconds. */
+  backoffAfterMs?: number;
+  /**
+   * Whether the page is visible.
+   *
+   * A hidden tab makes no request. The durable job does not need a background
+   * tab to watch it, and every poll is a state read, a stale-run write, and the
+   * agent-audit read on the collector's database.
+   */
+  isVisible?: () => boolean;
+}
+
+const DEFAULT_INITIAL_INTERVAL_MS = 3000;
+const DEFAULT_STEADY_INTERVAL_MS = 15000;
+const DEFAULT_BACKOFF_AFTER_MS = 30000;
+
+/**
+ * How long the next poll should wait.
+ *
+ * A collection is a durable job that usually takes minutes, so the three-second
+ * loop that gives quick start feedback is wasteful after the first half minute.
+ * The interval moves to the steady rate once the run is old enough, which cuts
+ * the state reads the collector's D1 database sees during the long part.
+ */
+export function collectionPollInterval(
+  elapsedMs: number,
+  options: {
+    initialIntervalMs?: number;
+    steadyIntervalMs?: number;
+    backoffAfterMs?: number;
+  } = {},
+): number {
+  const initial = options.initialIntervalMs ?? DEFAULT_INITIAL_INTERVAL_MS;
+  const steady = options.steadyIntervalMs ?? DEFAULT_STEADY_INTERVAL_MS;
+  const after = options.backoffAfterMs ?? DEFAULT_BACKOFF_AFTER_MS;
+  return elapsedMs < after ? initial : steady;
 }
 
 export interface CollectionRequestResult {
@@ -51,17 +96,45 @@ export function collectionRequestMessage(
 }
 
 /**
- * Start one immediate, self-terminating reconciliation loop. The caller owns
- * state, so the loop survives route changes as long as the provider remains
- * mounted and also starts from persisted active state after a full refresh.
+ * Start one immediate, self-terminating reconciliation loop.
+ *
+ * The caller owns state, so the loop survives route changes as long as the
+ * provider remains mounted and also starts from persisted active state after a
+ * full refresh. The first half minute polls quickly for start feedback, then
+ * backs off. A hidden tab does not poll at all.
  */
 export function startCollectionPolling(options: CollectionPollerOptions): () => void {
   const fetchFn = options.fetchFn ?? fetch;
-  const intervalMs = options.intervalMs ?? 3000;
+  const initialIntervalMs = options.intervalMs ?? options.initialIntervalMs ?? DEFAULT_INITIAL_INTERVAL_MS;
+  const steadyIntervalMs = options.intervalMs ?? options.steadyIntervalMs ?? DEFAULT_STEADY_INTERVAL_MS;
+  const backoffAfterMs = options.backoffAfterMs ?? DEFAULT_BACKOFF_AFTER_MS;
+  const isVisible = options.isVisible
+    ?? (() => typeof document === "undefined" || document.visibilityState !== "hidden");
+  const startedAt = Date.now();
   let stopped = false;
+  let inFlight = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const poll = async () => {
+  function scheduleNext() {
+    if (stopped || !hasActiveCollections(options.getState())) return;
+    const delay = isVisible()
+      ? collectionPollInterval(Date.now() - startedAt, {
+        initialIntervalMs,
+        steadyIntervalMs,
+        backoffAfterMs,
+      })
+      : steadyIntervalMs;
+    timer = setTimeout(poll, delay);
+  }
+
+  async function poll() {
+    timer = undefined;
+    if (stopped) return;
+    if (!isVisible()) {
+      scheduleNext();
+      return;
+    }
+    inFlight = true;
     try {
       const response = await fetchFn(options.url, { cache: "no-store" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -75,16 +148,28 @@ export function startCollectionPolling(options: CollectionPollerOptions): () => 
       // The durable job remains active. A transient app or collector outage is
       // retried instead of being misreported as a collection failure.
     } finally {
-      if (!stopped && hasActiveCollections(options.getState())) {
-        timer = setTimeout(poll, intervalMs);
-      }
+      inFlight = false;
+      scheduleNext();
     }
+  }
+
+  const onVisibilityChange = () => {
+    if (stopped || !isVisible() || inFlight) return;
+    if (timer) clearTimeout(timer);
+    timer = undefined;
+    void poll();
   };
 
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+  }
   void poll();
   return () => {
     stopped = true;
     if (timer) clearTimeout(timer);
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
   };
 }
 
