@@ -1,4 +1,5 @@
 import { getEnv } from "./env";
+import { logError } from "./log";
 
 // Claude text-generation client. Mirrors slack.ts's shape: reads its key via
 // getEnv, no-ops (returns null) if unconfigured, and never throws — callers
@@ -57,7 +58,12 @@ export async function generateText(prompt: string, opts?: { system?: string; max
       return await callOnce(prompt, opts?.system, maxTokens, ctrl.signal);
     } catch (err) {
       if (attempt === 1) {
-        console.error("[anthropic] generateText failed", err);
+        logError("anthropic.generateText", {
+          message: "[anthropic] generateText failed",
+          provider: "anthropic",
+          model: MODEL,
+          error: err,
+        });
         return null;
       }
     } finally {

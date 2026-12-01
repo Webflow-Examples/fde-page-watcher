@@ -10,6 +10,7 @@ import { dailyDigestCohortId, ensureDailyDigest, processDailyDigests } from "./d
 import { generateText } from "./anthropic";
 import { buildWatcher } from "./watcher";
 import { getEnv } from "./env";
+import { logError } from "./log";
 import { mediansOf, pageRangeComparison, pageRangeTrend } from "./scoring";
 import { normalizePerformanceThresholds, recommendationMeetsEvidenceThresholds } from "./performanceThresholds";
 import { parseMarkerDate, shortDate } from "./ui";
@@ -425,7 +426,11 @@ export async function runNightly(options: CollectorDependencies = {}): Promise<{
         await executePageRun(page.id, requested.runId, options);
         ran += 1;
       } catch (error) {
-        console.error(`[collector] ${page.id} failed`, error);
+        logError("collector.page-run", {
+          message: `[collector] ${page.id} failed`,
+          pageId: page.id,
+          error,
+        });
         const state = await d.dataStore.getState();
         const active = state.pages.find((item) => item.id === page.id);
         if (active?.runState === "running" && active.runId) {

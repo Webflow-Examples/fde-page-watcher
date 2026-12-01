@@ -1,6 +1,7 @@
 import type { AppState, CollectionJobKind } from "./types";
 import { dispatchCollectionJob, enqueueCollectionJob, executeLocalCollectionJob } from "./collectionJobs";
 import { getEnv } from "./env";
+import { logError } from "./log";
 import type { DataStore } from "./store";
 
 export interface StartCollectionResult {
@@ -28,7 +29,11 @@ export async function startCollection(
   if (process.env.NODE_ENV !== "production" && scheduleLocal) {
     scheduleLocal(async () => {
       await executeLocalCollectionJob(enqueued.job.id, dataStore).catch((error) => {
-        console.error(`[collector:local] ${enqueued.job.id} failed`, error);
+        logError("collector.local-run", {
+          message: `[collector:local] ${enqueued.job.id} failed`,
+          jobId: enqueued.job.id,
+          error,
+        });
       });
     });
     return { state: enqueued.state, jobId: enqueued.job.id, queued: true, coalesced: false };

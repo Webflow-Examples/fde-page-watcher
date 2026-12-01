@@ -9,6 +9,7 @@ import { normalizePerformanceThresholds } from "../performanceThresholds";
 import { mediansOf, pageTrend } from "../scoring";
 import { resolveMarkerIndex } from "../followups";
 import { normalizeState } from "./normalize";
+import { logWarn } from "../log";
 
 export { normalizeState } from "./normalize";
 
@@ -94,12 +95,13 @@ let warnedReadOnly = false;
 function warnReadOnly(err: unknown): void {
   if (warnedReadOnly) return;
   warnedReadOnly = true;
-  console.warn(
-    "[DataStore] filesystem read/write failed; falling back to in-memory state " +
-      "for this process. State will not persist across restarts or instances. " +
-      "Configure a durable DataStore adapter for production.",
-    (err as Error)?.message ?? err,
-  );
+  logWarn("store.filesystem", {
+    message:
+      "[DataStore] filesystem read/write failed; falling back to in-memory state "
+      + "for this process. State will not persist across restarts or instances. "
+      + "Configure a durable DataStore adapter for production.",
+    error: err,
+  });
 }
 
 class FsDataStore implements DataStore {

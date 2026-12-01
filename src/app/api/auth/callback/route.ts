@@ -4,6 +4,7 @@ import { accessForIdentity } from "@/lib/authorization";
 import { loginStateCookieName, loginStateCookieOptions, verifyAuthHandoff } from "@/lib/authHandoff";
 import { getEnv } from "@/lib/env";
 import { createSessionToken, sessionCookieName, sessionCookieOptions } from "@/lib/session";
+import { logError } from "@/lib/log";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,7 +34,10 @@ export async function GET(request: NextRequest) {
   try {
     origin = publicOrigin(request);
   } catch (error) {
-    console.error("Authentication callback origin is invalid", error instanceof Error ? error.message : String(error));
+    logError("auth.callback.origin", {
+      message: "Authentication callback origin is invalid",
+      error,
+    });
     return new NextResponse("Authentication is not configured", { status: 503, headers: { "cache-control": "no-store" } });
   }
 
@@ -54,7 +58,10 @@ export async function GET(request: NextRequest) {
     response.cookies.set(sessionCookieName(), await createSessionToken(handoff.email), sessionCookieOptions());
     return response;
   } catch (error) {
-    console.error("Authentication handoff verification failed", error instanceof Error ? error.message : String(error));
+    logError("auth.callback.handoff", {
+      message: "Authentication handoff verification failed",
+      error,
+    });
     return redirectAndClearState(origin, "/login?error=handoff");
   }
 }

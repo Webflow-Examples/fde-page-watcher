@@ -9,6 +9,7 @@ import {
   processFollowUps,
 } from "./collector";
 import { getEnv } from "./env";
+import { logError } from "./log";
 import { getStore, type DataStore } from "./store";
 import { shortDate } from "./ui";
 import { STRATEGIES } from "./types";
@@ -574,11 +575,11 @@ export async function reconcileCollectionJobs(options: ReconcileCollectionOption
         await failCollectionJob(job.id, error, dataStore);
         return;
       }
-      console.error(JSON.stringify({
+      logError("collection.reconcile", {
         message: "collector reconciliation deferred",
         jobId: job.id,
-        error: errorText(error),
-      }));
+        error,
+      });
     }
   }));
 
@@ -623,6 +624,9 @@ export async function finalizeCollectionJob(jobId: string, dataStore: DataStore 
   }
 
   await processFollowUps({ dataStore }).catch((error) => {
-    console.error(JSON.stringify({ message: "follow-up delivery deferred", error: errorText(error) }));
+    logError("collection.follow-up", {
+      message: "follow-up delivery deferred",
+      error,
+    });
   });
 }
