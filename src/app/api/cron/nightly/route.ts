@@ -7,6 +7,7 @@ import { runNightly } from "@/lib/collector";
 import { isPageActivelyMonitored } from "@/lib/watchCapacity";
 import { dailyDigestCohortId, ensureDailyDigest } from "@/lib/dailyDigest";
 import { activeProjectStores } from "@/lib/projects";
+import { logError } from "@/lib/log";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,7 +24,12 @@ async function dispatchProjectNightly(projectId: string, dataStore: DataStore) {
   const snapshot = await reconcileCollectionJobs({
     dataStore,
     onCommitted: (jobId) => after(() => finalizeCollectionJob(jobId, dataStore).catch((error) => {
-      console.error(JSON.stringify({ message: "nightly finalization deferred", projectId, jobId, error: String(error).slice(0, 500) }));
+      logError("collection.nightly-finalization", {
+        message: "nightly finalization deferred",
+        projectId,
+        jobId,
+        error,
+      });
     })),
   });
   const pages = snapshot.pages

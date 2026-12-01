@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { generateLoginState, loginStateCookieName, loginStateCookieOptions } from "@/lib/authHandoff";
 import { getEnv } from "@/lib/env";
+import { logError } from "@/lib/log";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,7 +27,10 @@ export async function GET() {
     response.cookies.set(loginStateCookieName(), state, loginStateCookieOptions());
     return response;
   } catch (error) {
-    console.error("Authentication broker start failed", error instanceof Error ? error.message : String(error));
+    logError("auth.broker.start", {
+      message: "Authentication broker start failed",
+      error,
+    });
     return NextResponse.json(
       { error: "Authentication is temporarily unavailable" },
       { status: 503, headers: { "cache-control": "no-store" } },

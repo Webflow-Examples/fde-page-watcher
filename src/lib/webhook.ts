@@ -1,6 +1,7 @@
 import type { Digest } from "./digest";
 import { renderDigestMessage } from "./digest-email";
 import type { DigestCadence } from "./digestCadence";
+import { logError } from "./log";
 
 export interface WebhookDelivery {
   sent: boolean;
@@ -151,10 +152,18 @@ export async function postWebhook(
       error: diagnostic(`${response.status} ${response.statusText}`.trim()),
       retryAfterSeconds: retryAfterSeconds(response),
     };
-    console.error("[webhook] delivery rejected", result);
+    logError("webhook.delivery", {
+      message: "[webhook] delivery rejected",
+      status: result.status,
+      ...(result.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: result.retryAfterSeconds }),
+      error: result.error,
+    });
     return result;
   } catch (error) {
-    console.error("[webhook] delivery failed", diagnostic(error));
+    logError("webhook.post", {
+      message: "[webhook] delivery failed",
+      error,
+    });
     return { sent: false, error: diagnostic(error) };
   }
 }

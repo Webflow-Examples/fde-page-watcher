@@ -4,6 +4,7 @@ import { recoverStaleRuns } from "@/lib/mutations";
 import { isProjectAccessError, projectStore } from "@/lib/projects";
 import type { DataStore } from "@/lib/store";
 import { PROJECT_SELECTION_COOKIE, projectSelectionCookieOptions } from "@/lib/projectSelection";
+import { logError } from "@/lib/log";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,11 +38,13 @@ export async function GET(request: Request) {
    * continues from the freshest state that could be obtained.
    */
   const housekeepingFailed = (step: string, error: unknown) => {
-    console.error(JSON.stringify({
+    logError("state.housekeeping", {
       message: "state housekeeping failed",
+      route: "GET /api/state",
       step,
-      error: String(error).slice(0, 500),
-    }));
+      tenant: dataStore.tenant,
+      error,
+    });
   };
   const reconciled = await reconcileCollectionJobs({ dataStore }).catch((error) => {
     housekeepingFailed("reconcile", error);
@@ -79,7 +82,12 @@ export async function GET(request: Request) {
       try {
         await finalizeCollectionJob(jobId, dataStore);
       } catch (error) {
-        console.error(JSON.stringify({ message: "collection finalization deferred", jobId, error: String(error).slice(0, 500) }));
+        logError("collection.finalization", {
+          message: "collection finalization deferred",
+          jobId,
+          tenant: dataStore.tenant,
+          error,
+        });
       } finally {
         await dataStore.updateState((draft) => {
           const job = (draft.jobs ?? []).find((item) => item.id === jobId);

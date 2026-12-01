@@ -2,6 +2,7 @@
 // no-ops so the pipeline runs without a webhook.
 
 import { getEnv } from "./env";
+import { logError } from "./log";
 
 export interface SlackDelivery {
   sent: boolean;
@@ -39,10 +40,18 @@ async function post(text: string): Promise<SlackDelivery> {
     const body = await response.text().catch(() => "");
     const error = diagnostic(body.trim() || `${response.status} ${response.statusText}`);
     const result = { sent: false, status: response.status, error, retryAfterSeconds: retryAfterSeconds(response) };
-    console.error("[slack] webhook rejected delivery", result);
+    logError("slack.delivery", {
+      message: "[slack] webhook rejected delivery",
+      status: result.status,
+      ...(result.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: result.retryAfterSeconds }),
+      error: result.error,
+    });
     return result;
   } catch (err) {
-    console.error("[slack] post failed", err);
+    logError("slack.post", {
+      message: "[slack] post failed",
+      error: err,
+    });
     return { sent: false, error: diagnostic(err) };
   }
 }
