@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { collectionRequestMessage, collectionSettlementMessage, hasActiveCollections, startCollectionPolling } from "../collectionPolling";
+import { collectionPollInterval, collectionRequestMessage, collectionSettlementMessage, hasActiveCollections, startCollectionPolling } from "../collectionPolling";
 import { pendingPage } from "../mutations";
 import type { AppState } from "../types";
 
@@ -99,6 +99,73 @@ describe("collection polling recovery", () => {
     expect(onVisitorExperience).toHaveBeenCalledWith([]);
 
     await vi.advanceTimersByTimeAsync(6000);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    stop();
+  });
+});
+
+describe("collection poll backoff", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("uses the initial interval for the first half minute, then the steady one", () => {
+    expect(collectionPollInterval(0)).toBe(3000);
+    expect(collectionPollInterval(29_999)).toBe(3000);
+    expect(collectionPollInterval(30_000)).toBe(15000);
+    expect(collectionPollInterval(0, { initialIntervalMs: 1000, steadyIntervalMs: 5000, backoffAfterMs: 10_000 })).toBe(1000);
+    expect(collectionPollInterval(10_000, { initialIntervalMs: 1000, steadyIntervalMs: 5000, backoffAfterMs: 10_000 })).toBe(5000);
+  });
+
+  it("backs off while the job stays active", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(0));
+    let current = makeState();
+    current.pages[0].runState = "running";
+    const fetchFn = vi.fn(async () => Response.json({ state: current }));
+
+    const stop = startCollectionPolling({
+      url: "/api/state",
+      fetchFn,
+      getState: () => current,
+      onState: (next) => { current = next; },
+      initialIntervalMs: 3000,
+      steadyIntervalMs: 15000,
+      backoffAfterMs: 30000,
+    });
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(fetchFn).toHaveBeenCalledTimes(11);
+
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(fetchFn).toHaveBeenCalledTimes(11);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fetchFn).toHaveBeenCalledTimes(12);
+    stop();
+  });
+
+  it("makes no request while the page is hidden", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(0));
+    let visible = false;
+    let current = makeState();
+    current.pages[0].runState = "running";
+    const fetchFn = vi.fn(async () => Response.json({ state: current }));
+
+    const stop = startCollectionPolling({
+      url: "/api/state",
+      fetchFn,
+      getState: () => current,
+      onState: (next) => { current = next; },
+      isVisible: () => visible,
+      initialIntervalMs: 3000,
+      steadyIntervalMs: 15000,
+    });
+
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(fetchFn).not.toHaveBeenCalled();
+
+    visible = true;
+    await vi.advanceTimersByTimeAsync(15_000);
     expect(fetchFn).toHaveBeenCalledTimes(1);
     stop();
   });
