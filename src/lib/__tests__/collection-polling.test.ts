@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { collectionPollInterval, collectionRequestMessage, collectionSettlementMessage, hasActiveCollections, startCollectionPolling } from "../collectionPolling";
+import { collectionPollInterval, collectionRequestMessage, collectionSettlementMessage, hasActiveCollections, hasRunningCollections, nextCollectionWakeup, startCollectionPolling } from "../collectionPolling";
 import { pendingPage } from "../mutations";
 import type { AppState } from "../types";
 
@@ -167,6 +167,65 @@ describe("collection poll backoff", () => {
     visible = true;
     await vi.advanceTimersByTimeAsync(15_000);
     expect(fetchFn).toHaveBeenCalledTimes(1);
+    stop();
+  });
+});
+
+describe("a collection waiting for evidence", () => {
+  afterEach(() => vi.useRealTimers());
+
+  function waitingState(nextRetryAt?: string) {
+    const state = makeState();
+    state.pages[0].runId = "job";
+    state.pages[0].runState = "waiting_for_evidence";
+    state.pages[0].startedAt = "2026-12-01T00:00:00.000Z";
+    state.jobs = [{
+      id: "job",
+      runId: "job",
+      pageId: state.pages[0].id,
+      kind: "run",
+      state: "waiting_for_evidence",
+      attempts: 1,
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      ...(nextRetryAt ? { nextRetryAt } : {}),
+    }];
+    return state;
+  }
+
+  it("is active but not running", () => {
+    const state = waitingState("2026-12-01T03:00:00.000Z");
+    expect(hasActiveCollections(state)).toBe(true);
+    expect(hasRunningCollections(state)).toBe(false);
+  });
+
+  it("wakes at the scheduled retry, then at the recovery deadline", () => {
+    const retry = Date.parse("2026-12-01T03:00:00.000Z");
+    expect(nextCollectionWakeup(waitingState("2026-12-01T03:00:00.000Z"), Date.parse("2026-12-01T01:00:00.000Z"))).toBe(retry);
+    expect(nextCollectionWakeup(waitingState("2026-12-01T03:00:00.000Z"), Date.parse("2026-12-01T04:00:00.000Z"))).toBe(retry + 2 * 60 * 60 * 1000);
+    expect(nextCollectionWakeup(makeState())).toBeNull();
+  });
+
+  it("does not poll every few seconds while the retry is hours away", async () => {
+    vi.useFakeTimers();
+    const retry = "2026-12-01T03:00:00.000Z";
+    vi.setSystemTime(new Date(Date.parse(retry) - 3 * 60 * 60 * 1000));
+    let current = waitingState(retry);
+    const fetchFn = vi.fn(async () => Response.json({ state: current }));
+
+    const stop = startCollectionPolling({
+      url: "/api/state",
+      fetchFn,
+      getState: () => current,
+      onState: (next) => { current = next; },
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(3 * 60 * 60 * 1000 - 15_000);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
     stop();
   });
 });

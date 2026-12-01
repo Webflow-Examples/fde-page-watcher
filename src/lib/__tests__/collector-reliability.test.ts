@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -130,6 +130,33 @@ describe("run identity and recovery", () => {
     const replacement = await requestPageRun("page", { dataStore: store, runId: "replacement", now: new Date(began.getTime() + RUN_STALE_AFTER_MS + 2) });
     expect(replacement.queued).toBe(true);
     expect(replacement.runId).toBe("replacement");
+  });
+
+  it("does not write when the page already agrees with its waiting job", async () => {
+    const store = await dataStore();
+    await store.updateState((state) => {
+      const page = state.pages[0];
+      page.runId = "waiting-job";
+      page.runState = "waiting_for_evidence";
+      page.startedAt = "2026-08-03T09:00:00.000Z";
+      state.jobs = [{
+        id: "waiting-job",
+        runId: "waiting-job",
+        pageId: page.id,
+        kind: "baseline",
+        state: "waiting_for_evidence",
+        attempts: 1,
+        createdAt: "2026-08-03T09:00:00.000Z",
+        updatedAt: "2026-08-03T09:20:00.000Z",
+        nextRetryAt: "2026-08-03T12:20:00.000Z",
+      }];
+    });
+    const update = vi.spyOn(store, "updateState");
+
+    const recovered = await recoverStaleRuns(store, new Date("2026-08-03T10:20:00.000Z"));
+
+    expect(update).not.toHaveBeenCalled();
+    expect(recovered.pages[0].runState).toBe("waiting_for_evidence");
   });
 
   it("preserves and repairs a Workflow waiting for its scheduled evidence retry", async () => {

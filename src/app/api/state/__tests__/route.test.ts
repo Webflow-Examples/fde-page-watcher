@@ -87,3 +87,43 @@ describe("GET /api/state", () => {
     await expect(GET(request())).rejects.toThrow("storage unavailable");
   });
 });
+
+describe("optional evidence reads", () => {
+  it("skips them when the project has neither feature enabled", async () => {
+    const state = buildInitialState("live");
+    state.visitorExperienceVisible = false;
+    state.externalAgentAuditEnabled = false;
+    const dataStore = store(state);
+    const crux = vi.spyOn(dataStore, "getCruxEvidence");
+    const audits = vi.spyOn(dataStore, "getExternalAgentAudits");
+    projectStore.mockResolvedValue(dataStore);
+    reconcileCollectionJobs.mockResolvedValue(state);
+    recoverStaleRuns.mockResolvedValue(state);
+
+    const { GET } = await import("../route");
+    const response = await GET(request());
+
+    expect(response.status).toBe(200);
+    expect(crux).not.toHaveBeenCalled();
+    expect(audits).not.toHaveBeenCalled();
+  });
+
+  it("reads them when the project has enabled them", async () => {
+    const state = buildInitialState("live");
+    state.visitorExperienceVisible = true;
+    state.externalAgentAuditEnabled = true;
+    const dataStore = store(state);
+    const crux = vi.spyOn(dataStore, "getCruxEvidence");
+    const audits = vi.spyOn(dataStore, "getExternalAgentAudits");
+    projectStore.mockResolvedValue(dataStore);
+    reconcileCollectionJobs.mockResolvedValue(state);
+    recoverStaleRuns.mockResolvedValue(state);
+
+    const { GET } = await import("../route");
+    const response = await GET(request());
+
+    expect(response.status).toBe(200);
+    expect(crux).toHaveBeenCalledTimes(1);
+    expect(audits).toHaveBeenCalledTimes(1);
+  });
+});
