@@ -454,16 +454,44 @@ export function markRunFinished(id: string, runId: string, error?: string, dataS
   }, dataStore);
 }
 
+const ACTIVE_COLLECTION_STATES = new Set(["queued", "dispatching", "running", "waiting_for_evidence"]);
+
+/**
+ * Whether recovery would actually change the state.
+ *
+ * Recovery is called on every `/api/state` read. Most of those reads find a
+ * page already in step with its durable job, and writing the whole state back
+ * for no change is what made D1 work hard during a long collection. This is a
+ * read-only version of the repair below. A race between the check and the write
+ * is harmless: the write re-reads, and the next poll checks again.
+ */
+function recoveryNeedsWrite(state: AppState, now: Date): boolean {
+  const jobs = state.jobs ?? [];
+  for (const page of state.pages) {
+    const job = jobs.find((item) =>
+      item.runId === page.runId && ACTIVE_COLLECTION_STATES.has(item.state));
+    if (job) {
+      if (collectionJobIsStale(job, now)) return true;
+      if (page.runState !== job.state) return true;
+      if (!page.startedAt && (job.startedAt ?? job.createdAt)) return true;
+      if (page.lastError !== undefined) return true;
+      continue;
+    }
+    if (!page.runState || page.runState === "failed") continue;
+    const age = page.startedAt ? now.getTime() - Date.parse(page.startedAt) : Number.POSITIVE_INFINITY;
+    if (!Number.isFinite(age) || age > RUN_STALE_AFTER_MS) return true;
+  }
+  return false;
+}
+
 /** Convert abandoned active runs into an observable failed state for polling. */
-export function recoverStaleRuns(dataStore: DataStore = getStore(), now: Date = new Date()): Promise<AppState> {
+export async function recoverStaleRuns(dataStore: DataStore = getStore(), now: Date = new Date()): Promise<AppState> {
+  const snapshot = await dataStore.getState();
+  if (!recoveryNeedsWrite(snapshot, now)) return snapshot;
   return withState((state) => {
     for (const page of state.pages) {
       const job = (state.jobs ?? []).find((item) =>
-        item.runId === page.runId
-        && (item.state === "queued"
-          || item.state === "dispatching"
-          || item.state === "running"
-          || item.state === "waiting_for_evidence"));
+        item.runId === page.runId && ACTIVE_COLLECTION_STATES.has(item.state));
       if (job && !collectionJobIsStale(job, now)) {
         // The durable job is authoritative. This also repairs page records
         // incorrectly failed by the legacy 15-minute page-only timeout while

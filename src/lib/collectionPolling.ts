@@ -1,7 +1,9 @@
 import type { CruxPageEvidence } from "./crux";
+import { EVIDENCE_RETRY_GRACE_MS, EVIDENCE_RETRY_INTERVAL_MS } from "./collectionRetry";
 import type { AppState, CollectionJob, WatchPage } from "./types";
 
 const ACTIVE_STATES = new Set(["queued", "dispatching", "running", "waiting_for_evidence"]);
+const RUNNING_STATES = new Set(["queued", "dispatching", "running"]);
 
 function pageIsActive(page: WatchPage): boolean {
   return !!page.runState && ACTIVE_STATES.has(page.runState);
@@ -14,6 +16,41 @@ function jobIsActive(job: CollectionJob): boolean {
 /** Active durable jobs must resume reconciliation after any page load. */
 export function hasActiveCollections(state: AppState): boolean {
   return (state.jobs ?? []).some(jobIsActive) || state.pages.some(pageIsActive);
+}
+
+/** Work that can change without waiting for a scheduled retry. */
+export function hasRunningCollections(state: AppState): boolean {
+  return (state.jobs ?? []).some((job) => RUNNING_STATES.has(job.state))
+    || state.pages.some((page) => !!page.runState && RUNNING_STATES.has(page.runState));
+}
+
+/**
+ * When a collection that is only waiting for evidence should next be read.
+ *
+ * `waiting_for_evidence` is a durable sleep inside the collector, often three
+ * hours. Polling it every few seconds reads the state and its evidence for no
+ * change. The next meaningful moment is its scheduled retry. If that time has
+ * already passed, the job is either resuming or failed, and the next read is
+ * after the recovery grace period, which is when the server can settle it.
+ */
+export function nextCollectionWakeup(state: AppState, now = Date.now()): number | null {
+  if (hasRunningCollections(state)) return null;
+  const waiting = (state.jobs ?? []).filter((job) => job.state === "waiting_for_evidence");
+  if (waiting.length === 0) return null;
+
+  let earliest = Number.POSITIVE_INFINITY;
+  for (const job of waiting) {
+    const updated = Date.parse(job.updatedAt);
+    const retry = job.nextRetryAt ? Date.parse(job.nextRetryAt) : Number.NaN;
+    const first = Number.isFinite(retry)
+      ? retry
+      : Number.isFinite(updated)
+        ? updated + EVIDENCE_RETRY_INTERVAL_MS
+        : now;
+    const candidate = first > now ? first : first + EVIDENCE_RETRY_GRACE_MS;
+    earliest = Math.min(earliest, candidate);
+  }
+  return Number.isFinite(earliest) ? earliest : null;
 }
 
 export interface CollectionPollerOptions {
@@ -116,14 +153,18 @@ export function startCollectionPolling(options: CollectionPollerOptions): () => 
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function scheduleNext() {
-    if (stopped || !hasActiveCollections(options.getState())) return;
-    const delay = isVisible()
-      ? collectionPollInterval(Date.now() - startedAt, {
-        initialIntervalMs,
-        steadyIntervalMs,
-        backoffAfterMs,
-      })
-      : steadyIntervalMs;
+    const state = options.getState();
+    if (stopped || !hasActiveCollections(state)) return;
+    const wakeup = nextCollectionWakeup(state, Date.now());
+    const delay = wakeup === null
+      ? isVisible()
+        ? collectionPollInterval(Date.now() - startedAt, {
+          initialIntervalMs,
+          steadyIntervalMs,
+          backoffAfterMs,
+        })
+        : steadyIntervalMs
+      : Math.max(1000, wakeup - Date.now());
     timer = setTimeout(poll, delay);
   }
 

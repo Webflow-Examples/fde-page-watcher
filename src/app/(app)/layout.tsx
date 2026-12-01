@@ -75,10 +75,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     );
   }
   const dataStore = getStore(project.tenant);
-  const [state, visitorExperience, externalAgentAudits] = await Promise.all([
-    dataStore.getState(),
-    dataStore.getCruxEvidence().catch(() => []),
-    dataStore.getExternalAgentAudits().catch(() => []),
+  const state = await dataStore.getState();
+  const [visitorExperience, externalAgentAudits] = await Promise.all([
+    state.visitorExperienceVisible ? dataStore.getCruxEvidence().catch(() => []) : Promise.resolve([]),
+    state.externalAgentAuditEnabled ? dataStore.getExternalAgentAudits().catch(() => []) : Promise.resolve([]),
   ]);
   return (
     <>

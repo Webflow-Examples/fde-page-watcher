@@ -96,10 +96,17 @@ export async function GET(request: Request) {
       }
     });
   }
-  const visitorExperience = await dataStore.getCruxEvidence().catch(() => []);
+  // The two evidence reads are optional to this response. When a project has
+  // hidden visitor experience or has not enabled external agent audits, there
+  // is nothing to fetch, and the collector's database is left alone.
+  const visitorExperience = state.visitorExperienceVisible
+    ? await dataStore.getCruxEvidence().catch(() => [])
+    : [];
   // Origin-scoped external evidence travels beside the state, never inside it,
   // so provider readings cannot be written back through a state mutation.
-  const externalAgentAudits = await dataStore.getExternalAgentAudits().catch(() => []);
+  const externalAgentAudits = state.externalAgentAuditEnabled
+    ? await dataStore.getExternalAgentAudits().catch(() => [])
+    : [];
   const response = NextResponse.json({ state, visitorExperience, externalAgentAudits });
   const requestedProjectId = new URL(request.url).searchParams.get("project");
   if (requestedProjectId) {
