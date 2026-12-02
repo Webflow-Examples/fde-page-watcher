@@ -53,6 +53,9 @@ export function nextCollectionWakeup(state: AppState, now = Date.now()): number 
   return Number.isFinite(earliest) ? earliest : null;
 }
 
+/** While a job waits for evidence, still check on it this often. */
+const WAITING_EVIDENCE_POLL_MS = 60_000;
+
 export interface CollectionPollerOptions {
   url: string;
   getState: () => AppState;
@@ -156,6 +159,10 @@ export function startCollectionPolling(options: CollectionPollerOptions): () => 
     const state = options.getState();
     if (stopped || !hasActiveCollections(state)) return;
     const wakeup = nextCollectionWakeup(state, Date.now());
+    // The scheduled retry can be hours away, but a Workflow may finish early
+    // or lose its final write. Sleeping all the way to `nextRetryAt` left the
+    // run button reading "waiting for evidence" after the scores had already
+    // arrived, so a visible tab checks at least once a minute.
     const delay = wakeup === null
       ? isVisible()
         ? collectionPollInterval(Date.now() - startedAt, {
@@ -164,7 +171,7 @@ export function startCollectionPolling(options: CollectionPollerOptions): () => 
           backoffAfterMs,
         })
         : steadyIntervalMs
-      : Math.max(1000, wakeup - Date.now());
+      : Math.min(Math.max(1000, wakeup - Date.now()), WAITING_EVIDENCE_POLL_MS);
     timer = setTimeout(poll, delay);
   }
 
