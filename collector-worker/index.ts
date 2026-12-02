@@ -1,13 +1,15 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import {
+  aggregateReportJson,
   attemptReportKey,
-  stagedAttemptRaws,
+  stagedAttemptRawText,
   stripLargeLighthouseArtifacts,
 } from "./workflowEvidence";
 
 import {
   aggregatePsiRuns,
   classifyPsiFailure,
+  mergePsiMeasurements,
   runPsiOnce,
   summarizePsiMeasurements,
 } from "../src/lib/psiCore";
@@ -46,6 +48,7 @@ import {
 import {
   isLcpElementAudit,
   lcpElementFromEvidence,
+  mergeCulpritEvidence,
   summarizeCulpritEvidence,
 } from "../src/lib/culpritEvidence";
 import { CATEGORIES, STRATEGIES } from "../src/lib/types";
@@ -128,8 +131,13 @@ interface CruxSummary {
   capturedAt: string;
 }
 
+type WorkflowRunResult = CompactRunResult & {
+  measurementContext: PsiMeasurementContext;
+  culpritEvidence: CulpritEvidence[];
+};
+
 type PsiAttemptOutcome =
-  | { ok: true; run: CompactRunResult }
+  | { ok: true; run: WorkflowRunResult }
   | { ok: false; kind: PsiFailureKind; error: string };
 
 function reportKey(tenant: string, jobId: string, strategy: Strategy): string {
@@ -588,7 +596,7 @@ export class CollectorWorkflow extends WorkflowEntrypoint<Env, DispatchPayload> 
         await step.sleep("stagger collection start", `${payload.startDelayMinutes} minutes`);
       }
       await step.do("mark FDE job running", async () => markWorkflowRunning(this.env, payload));
-      const compactRuns: Record<Strategy, CompactRunResult[]> = { mobile: [], desktop: [] };
+      const compactRuns: Record<Strategy, WorkflowRunResult[]> = { mobile: [], desktop: [] };
       const attempts: Record<Strategy, number> = { mobile: 0, desktop: 0 };
       const retained: Partial<Record<Strategy, StrategySummary>> = {};
       const lastErrors: Partial<Record<Strategy, string>> = {};
@@ -697,6 +705,8 @@ export class CollectorWorkflow extends WorkflowEntrypoint<Env, DispatchPayload> 
                       signal: controller.signal,
                     });
                     const raw = stripLargeLighthouseArtifacts(result.raw);
+                    const measurementContext = summarizePsiMeasurements([raw]);
+                    const culpritEvidence = summarizeCulpritEvidence([raw]);
                     await this.env.REPORTS.put(
                       attemptReportKey(payload.tenant, payload.jobId, strategy, attempt),
                       JSON.stringify(raw),
@@ -718,6 +728,8 @@ export class CollectorWorkflow extends WorkflowEntrypoint<Env, DispatchPayload> 
                         scores: result.scores,
                         evidence: { ...result.evidence, run: attempt },
                         sampleKey: result.sampleKey,
+                        measurementContext,
+                        culpritEvidence,
                       },
                     };
                   } catch (error) {
@@ -753,24 +765,38 @@ export class CollectorWorkflow extends WorkflowEntrypoint<Env, DispatchPayload> 
             `aggregate and stage ${strategy} cycle ${cycle + 1}`,
             { retries: { limit: 3, delay: "5 seconds", backoff: "exponential" }, timeout: "2 minutes" },
             async () => {
-              const rawAttempts = [...new Set(compactRuns[strategy]
+              const runs = compactRuns[strategy];
+              const uniqueRuns = runs.filter((run, index) =>
+                runs.findIndex((candidate) => candidate.sampleKey === run.sampleKey) === index);
+              const rawAttempts = [...new Set(runs
                 .map((run) => run.evidence.run)
                 .filter((run): run is number => Number.isInteger(run)))];
-              const raws = await stagedAttemptRaws(
+              // Read the report bytes as text and splice them into the stored
+              // result. Parsing them again here held every run in memory at
+              // once, which is what occasionally crossed the Worker limit.
+              const rawText = await stagedAttemptRawText(
                 this.env,
                 payload.tenant,
                 payload.jobId,
                 strategy,
                 rawAttempts,
               );
-              const result = aggregatePsiRuns(compactRuns[strategy], payload.runs, raws);
-              const uniqueRaws = result.raws.filter((_, index) =>
-                compactRuns[strategy].findIndex((candidate) =>
-                  candidate.sampleKey === compactRuns[strategy][index]?.sampleKey) === index);
-              await this.env.REPORTS.put(reportKey(payload.tenant, payload.jobId, strategy), JSON.stringify(result), {
-                httpMetadata: { contentType: "application/json" },
-                customMetadata: { tenant: payload.tenant, jobId: payload.jobId, runId: payload.runId, pageId: payload.pageId, strategy },
-              });
+              const result = aggregatePsiRuns(runs, payload.runs, []);
+              await this.env.REPORTS.put(
+                reportKey(payload.tenant, payload.jobId, strategy),
+                aggregateReportJson(result, rawText),
+                {
+                  httpMetadata: { contentType: "application/json" },
+                  customMetadata: { tenant: payload.tenant, jobId: payload.jobId, runId: payload.runId, pageId: payload.pageId, strategy },
+                },
+              );
+              console.log(JSON.stringify({
+                message: "aggregated PSI evidence",
+                jobId: payload.jobId,
+                strategy,
+                runs: uniqueRuns.length,
+                rawBytes: rawText.length,
+              }));
               return {
                 strategy,
                 capturedAt: new Date().toISOString(),
@@ -779,8 +805,8 @@ export class CollectorWorkflow extends WorkflowEntrypoint<Env, DispatchPayload> 
                 opportunities: result.opportunities,
                 diagnostics: promotedDiagnostics(result.findings),
                 quality: result.quality,
-                measurementContext: summarizePsiMeasurements(uniqueRaws),
-                culpritEvidence: summarizeCulpritEvidence(uniqueRaws),
+                measurementContext: mergePsiMeasurements(uniqueRuns.map((run) => run.measurementContext)),
+                culpritEvidence: mergeCulpritEvidence(uniqueRuns.map((run) => run.culpritEvidence)),
               } satisfies StrategySummary;
             },
           );

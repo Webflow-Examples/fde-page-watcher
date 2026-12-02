@@ -206,7 +206,7 @@ describe("a collection waiting for evidence", () => {
     expect(nextCollectionWakeup(makeState())).toBeNull();
   });
 
-  it("does not poll every few seconds while the retry is hours away", async () => {
+  it("checks at most once a minute while the retry is hours away", async () => {
     vi.useFakeTimers();
     const retry = "2026-12-01T03:00:00.000Z";
     vi.setSystemTime(new Date(Date.parse(retry) - 3 * 60 * 60 * 1000));
@@ -220,12 +220,18 @@ describe("a collection waiting for evidence", () => {
       onState: (next) => { current = next; },
     });
 
+    // Not the three-second pace: the retry is hours away.
     await vi.advanceTimersByTimeAsync(0);
     expect(fetchFn).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(15_000);
     expect(fetchFn).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(3 * 60 * 60 * 1000 - 15_000);
+
+    // But not silence until `nextRetryAt` either. A Workflow that finishes
+    // early must be noticed, so a visible tab checks at least every minute.
+    await vi.advanceTimersByTimeAsync(45_000);
     expect(fetchFn).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetchFn).toHaveBeenCalledTimes(3);
     stop();
   });
 });

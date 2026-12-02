@@ -5,6 +5,7 @@ import {
   PsiLighthouseRuntimeError,
   PsiRequestError,
   PsiResponseError,
+  mergePsiMeasurements,
   runPsiOnce,
   summarizePsiMeasurements,
 } from "../psiCore";
@@ -86,6 +87,21 @@ describe("PSI collection quality", () => {
       medianTotalBlockingTime: 300,
       medianCumulativeLayoutShift: 0.11,
     });
+  });
+
+  it("merges per-run measurement summaries by median", () => {
+    const merged = mergePsiMeasurements([
+      { lighthouseVersion: "13.0.0", medianFirstContentfulPaint: 1_000, medianSpeedIndex: 2_000 },
+      { lighthouseVersion: "13.0.0", medianFirstContentfulPaint: 1_200, medianSpeedIndex: 2_200 },
+      { lighthouseVersion: "13.0.0", medianFirstContentfulPaint: 1_100 },
+    ]);
+
+    expect(merged).toMatchObject({
+      lighthouseVersion: "13.0.0",
+      medianFirstContentfulPaint: 1_100,
+      medianSpeedIndex: 2_100,
+    });
+    expect(merged.medianTotalBlockingTime).toBeUndefined();
   });
 
   it("preserves the provider status and safe quota detail", async () => {
