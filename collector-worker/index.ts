@@ -1,5 +1,11 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import {
+  attemptReportKey,
+  stagedAttemptRaws,
+  stripLargeLighthouseArtifacts,
+} from "./workflowEvidence";
+
+import {
   aggregatePsiRuns,
   classifyPsiFailure,
   runPsiOnce,
@@ -130,16 +136,8 @@ function reportKey(tenant: string, jobId: string, strategy: Strategy): string {
   return `collector-jobs/${tenant}/${jobId}/${strategy}.json`;
 }
 
-function attemptReportKey(tenant: string, jobId: string, strategy: Strategy, attempt: number): string {
-  return `collector-jobs/${tenant}/${jobId}/${strategy}-attempt-${attempt}.json`;
-}
-
 function legacyReportKey(jobId: string, strategy: Strategy): string {
   return `collector-jobs/${jobId}/${strategy}.json`;
-}
-
-function legacyAttemptReportKey(jobId: string, strategy: Strategy, attempt: number): string {
-  return `collector-jobs/${jobId}/${strategy}-attempt-${attempt}.json`;
 }
 
 async function sameValue(left: string, right: string): Promise<boolean> {
@@ -560,22 +558,6 @@ class InconclusiveEvidenceError extends Error {
   }
 }
 
-async function stagedAttemptRaws(
-  env: Env,
-  tenant: string,
-  jobId: string,
-  strategy: Strategy,
-  attempts: number,
-): Promise<unknown[]> {
-  const raws: unknown[] = [];
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    const object = await env.REPORTS.get(attemptReportKey(tenant, jobId, strategy, attempt))
-      ?? await env.REPORTS.get(legacyAttemptReportKey(jobId, strategy, attempt));
-    if (object) raws.push(await object.json());
-  }
-  return raws;
-}
-
 async function failWorkflowJob(env: Env, payload: DispatchPayload, error: unknown): Promise<void> {
   const store = createFdeStore(payload.tenant, env);
   const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
@@ -714,9 +696,10 @@ export class CollectorWorkflow extends WorkflowEntrypoint<Env, DispatchPayload> 
                       apiKey: this.env.PAGESPEED_API_KEY,
                       signal: controller.signal,
                     });
+                    const raw = stripLargeLighthouseArtifacts(result.raw);
                     await this.env.REPORTS.put(
                       attemptReportKey(payload.tenant, payload.jobId, strategy, attempt),
-                      JSON.stringify(result.raw),
+                      JSON.stringify(raw),
                       {
                         httpMetadata: { contentType: "application/json" },
                         customMetadata: {
@@ -750,6 +733,9 @@ export class CollectorWorkflow extends WorkflowEntrypoint<Env, DispatchPayload> 
               );
               if (outcome.ok) {
                 currentRuns.push(outcome.run);
+                if (currentRuns.length > payload.runs) {
+                  currentRuns.splice(0, currentRuns.length - payload.runs);
+                }
                 delete lastErrors[strategy];
               } else {
                 lastErrors[strategy] = `${outcome.kind}: ${outcome.error}`;
@@ -767,7 +753,16 @@ export class CollectorWorkflow extends WorkflowEntrypoint<Env, DispatchPayload> 
             `aggregate and stage ${strategy} cycle ${cycle + 1}`,
             { retries: { limit: 3, delay: "5 seconds", backoff: "exponential" }, timeout: "2 minutes" },
             async () => {
-              const raws = await stagedAttemptRaws(this.env, payload.tenant, payload.jobId, strategy, attempts[strategy]);
+              const rawAttempts = [...new Set(compactRuns[strategy]
+                .map((run) => run.evidence.run)
+                .filter((run): run is number => Number.isInteger(run)))];
+              const raws = await stagedAttemptRaws(
+                this.env,
+                payload.tenant,
+                payload.jobId,
+                strategy,
+                rawAttempts,
+              );
               const result = aggregatePsiRuns(compactRuns[strategy], payload.runs, raws);
               const uniqueRaws = result.raws.filter((_, index) =>
                 compactRuns[strategy].findIndex((candidate) =>
