@@ -7,11 +7,10 @@ import { postFollowup } from "./slack";
 import type { SlackDelivery } from "./slack";
 import { postWebhook } from "./webhook";
 import { dailyDigestCohortId, ensureDailyDigest, processDailyDigests } from "./dailyDigest";
-import { generateText } from "./anthropic";
-import { buildWatcher } from "./watcher";
+import { generateText } from "./openrouter";
 import { getEnv } from "./env";
 import { logError } from "./log";
-import { mediansOf, pageRangeComparison, pageRangeTrend } from "./scoring";
+import { mediansOf } from "./scoring";
 import { normalizePerformanceThresholds, recommendationMeetsEvidenceThresholds } from "./performanceThresholds";
 import { parseMarkerDate, shortDate } from "./ui";
 import { CATEGORIES, STRATEGIES } from "./types";
@@ -214,8 +213,7 @@ export async function insertRecommendations(
     opportunity,
     classification: classificationForPage(opportunity, options.webflowGenerated === true),
   })).filter(({ classification }) => classification.actionability !== "none");
-  const candidates = await Promise.all(taskCandidates.slice(0, 12).map(async ({ opportunity, classification }) => {
-    const rec: Rec = {
+  const candidates = taskCandidates.slice(0, 12).map(({ opportunity, classification }): Rec => ({
       key: `${pageId}:${opportunity.id}`,
       pageId,
       pageTitle: page.title,
@@ -237,13 +235,19 @@ export async function insertRecommendations(
       taskStatus: "todo",
       added,
       doneDate: null,
-    };
-    if (options.summarize !== false) {
+    }));
+
+  if (options.summarize !== false) {
+    // The collector rebuilds this list on every run. Summarizing a record that
+    // already has one spent a call and then threw the text away, so only
+    // records that are new or still unexplained are sent.
+    await Promise.all(candidates.map(async (rec) => {
+      const existing = snapshot.recs.find((item) => sameRec(item, rec));
+      if (existing?.aiSummary) return;
       const summary = await summarizeRec(rec, page);
       if (summary) rec.aiSummary = summary;
-    }
-    return rec;
-  }));
+    }));
+  }
 
   return dataStore.updateState((state) => {
     if (!state.pages.some((item) => item.id === pageId)) return;
@@ -255,9 +259,7 @@ export async function insertRecommendations(
       return item.webflow.actionability !== "none";
     });
     for (const rec of candidates) {
-      const title = rec.title.trim().toLowerCase();
-      const existing = state.recs.find((item) =>
-        item.key === rec.key || (item.pageId === pageId && item.title.trim().toLowerCase() === title));
+      const existing = state.recs.find((item) => sameRec(item, rec));
       if (existing) {
         existing.strategies = [...new Set([...(existing.strategies ?? []), ...(rec.strategies ?? [])])];
         existing.webflow = rec.webflow;
@@ -267,11 +269,18 @@ export async function insertRecommendations(
         if (existing.savingsBytes === undefined && rec.savingsBytes !== undefined) {
           existing.savingsBytes = rec.savingsBytes;
         }
+        if (!existing.aiSummary && rec.aiSummary) existing.aiSummary = rec.aiSummary;
         continue;
       }
       state.recs.push(rec);
     }
   });
+}
+
+/** The merge treats a record with the same key or the same visible title as one case. */
+function sameRec(a: Rec, b: Rec): boolean {
+  return a.key === b.key
+    || (a.pageId === b.pageId && a.title.trim().toLowerCase() === b.title.trim().toLowerCase());
 }
 
 /** Plain-English, one/two-sentence explanation of a newly-created recommendation. */
@@ -289,39 +298,6 @@ Recommended action: ${rec.webflow?.guidance ?? "Review the Lighthouse evidence b
 
 Explain what this recommendation means and why the proposed action or workaround is worth doing, in plain terms. Do not mention a hosting platform, product team, product gap, or escalation. Reference the numbers naturally rather than restating them verbatim. Two sentences maximum. No preamble, no markdown.`;
   return generateText(prompt, { maxTokens: 150 });
-}
-
-/** The Watcher's dashboard narrative: a short, factual read of current conditions, refreshed once per nightly run. */
-export async function generateWatcherNote(dataStore: DataStore, now: Date): Promise<void> {
-  const [state, visitorEvidence] = await Promise.all([
-    dataStore.getState(),
-    dataStore.getCruxEvidence().catch(() => []),
-  ]);
-  const thresholds = normalizePerformanceThresholds(state.performanceThresholds);
-  const w = buildWatcher(state.pages, state.recs, "desktop", 30, state.agentIgnoreDefaults, thresholds, visitorEvidence);
-  const regressionDetail = state.pages.flatMap((p) => {
-    if (!isPageActivelyMonitored(p)) return [];
-    if (pageRangeTrend(p, "desktop", 30, normalizePerformanceThresholds(thresholds)) !== "regressing" || !p.baseline) return [];
-    const drop = Math.abs(pageRangeComparison(p, "desktop", "perf", 30)?.delta ?? 0);
-    const marker = p.markers.length ? p.markers[p.markers.length - 1].text : null;
-    return [`${p.title}: dropped ${drop} performance points${marker ? ` after "${marker}"` : ""}`];
-  });
-
-  const prompt = `You are "The Watcher," an automated page-performance monitor writing a short status summary for a marketing team's dashboard.
-
-Current desktop conditions over the last 30 days: ${w.total} monitored pages — ${w.regressing} regressions, ${w.lowPerformance} below the Performance threshold, ${w.agentGaps} with agent-readiness gaps, ${w.qualityIssues} with other Lighthouse quality issues, ${w.fieldCorroborated} with visitor issues reproduced in Lighthouse, and ${w.fieldOnly} with visitor issues Lighthouse did not reproduce.
-${regressionDetail.length ? `Regressing pages:\n${regressionDetail.join("\n")}` : "No pages are currently regressing over the last 30 days."}
-${w.topRec ? w.topRec.source === "crux-field-only"
-    ? `Top recommendation (${w.topRec.evidenceLabel}): investigate "${w.topRec.recTitle}" on "${w.topRec.pageTitle}" because visitor evidence is outside the good range and Lighthouse did not reproduce it.`
-    : `Top recommendation (${w.topRec.evidenceLabel}): on "${w.topRec.pageTitle}", "${w.topRec.recTitle}" would recover about ${w.topRec.savings} of load time.` : ""}
-
-Write a factual, specific 2-3 sentence summary of current page conditions for this team, in a professional but direct tone (no hype, no exclamation points). Do not call pages healthy: range trend and absolute quality are separate concepts. Reference the concrete numbers above naturally. No preamble, no markdown, no headings — plain prose only.`;
-
-  const text = await generateText(prompt, { maxTokens: 250 });
-  if (!text) return;
-  await dataStore.updateState((draft) => {
-    draft.watcherNote = { text, generatedAt: now.toISOString(), modelVersion: 3 };
-  });
 }
 
 /** Fill optional AI prose after the durable collection commit has succeeded. */
@@ -443,7 +419,6 @@ export async function runNightly(options: CollectorDependencies = {}): Promise<{
 
   await Promise.all(Array.from({ length: Math.min(concurrency, ordered.length) }, () => worker()));
   await processFollowUps(options);
-  await generateWatcherNote(d.dataStore, d.now());
   const digestAt = d.now();
   await d.dataStore.updateState((state) => {
     ensureDailyDigest(state, dailyDigestCohortId(state, digestAt), [], digestAt);

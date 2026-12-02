@@ -10,12 +10,12 @@ describe("structured server logs", () => {
   it("puts an ISO date and the failure context on every error line", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-01T16:34:40.123Z"));
-    const error = new Error("Anthropic 401: invalid x-api-key");
+    const error = new Error("OpenRouter 401: invalid key");
     const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
-    logError("anthropic.generateText", {
-      message: "[anthropic] generateText failed",
-      provider: "anthropic",
+    logError("openrouter.generateText", {
+      message: "[openrouter] generateText failed",
+      provider: "openrouter",
       model: "claude-sonnet-5",
       error,
     });
@@ -26,11 +26,11 @@ describe("structured server logs", () => {
       at: "2026-12-01T16:34:40.123Z",
       level: "error",
       service: "page-watch",
-      event: "anthropic.generateText",
-      message: "[anthropic] generateText failed",
-      provider: "anthropic",
+      event: "openrouter.generateText",
+      message: "[openrouter] generateText failed",
+      provider: "openrouter",
       model: "claude-sonnet-5",
-      error: { name: "Error", message: "Anthropic 401: invalid x-api-key" },
+      error: { name: "Error", message: "OpenRouter 401: invalid key" },
     });
     expect((line.error as { stack: string }).stack).toContain("Error");
   });

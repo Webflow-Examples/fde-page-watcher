@@ -569,7 +569,7 @@ export function StoreProvider({
         return;
       }
       mutate(
-        { ...cur, watcherNote: undefined, pages: changePageFlagOrder(cur.pages, id, flag) },
+        { ...cur, pages: changePageFlagOrder(cur.pages, id, flag) },
         { url: `/api/pages/${id}/flag`, body: { flag } },
         { failure: "Couldn't update the monitoring status — check the limits and try again" },
       );
@@ -589,7 +589,7 @@ export function StoreProvider({
       }
       if (pages.every((page, index) => page.id === cur.pages[index]?.id)) return;
       mutate(
-        { ...cur, watcherNote: undefined, pages },
+        { ...cur, pages },
         { url: "/api/pages/order", body: { pageIds: pages.map((page) => page.id) } },
         {
           success: "Page order updated",
@@ -609,7 +609,6 @@ export function StoreProvider({
       mutate(
         {
           ...cur,
-          watcherNote: undefined,
           pages: cur.pages.map((item) => (item.id === id ? { ...item, title } : item)),
           recs: cur.recs.map((rec) => (rec.pageId === id ? { ...rec, pageTitle: title } : rec)),
         },
@@ -677,7 +676,6 @@ export function StoreProvider({
       mutate(
         {
           ...cur,
-          watcherNote: undefined,
           pages: cur.pages.map((page) => {
             if (page.id !== id) return page;
             // Same rule as the server mutation: applicability only. The
@@ -793,7 +791,6 @@ export function StoreProvider({
           sensitivity,
           performanceThresholds: thresholds,
           sensitivityNotice: undefined,
-          watcherNote: undefined,
           pages: cur.pages.map((page) => ({
             ...page,
             status: pageTrend(page, "mobile", thresholds),
@@ -957,7 +954,6 @@ export function StoreProvider({
           pages: cur.pages.filter((x) => x.id !== id),
           recs: cur.recs.filter((r) => r.pageId !== id),
           followUps: (cur.followUps ?? []).filter((f) => f.pageId !== id),
-          watcherNote: undefined,
         },
         { url: `/api/pages/${id}`, method: "DELETE" },
         { success: `Removed ${p ? p.title : "page"} — excluded from future runs`, failure: "Couldn't remove the page — try again" },
@@ -998,7 +994,6 @@ export function StoreProvider({
     // returns the authoritative state, which replaces this on success.
     const optimistic: AppState = {
       ...cur,
-      watcherNote: undefined,
       pages: [...cur.pages, pendingOptimisticPage(`tmp${Date.now()}`, f.title.trim(), f.url.trim(), flag)],
     };
     setModal(null);

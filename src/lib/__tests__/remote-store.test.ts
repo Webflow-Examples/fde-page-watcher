@@ -26,15 +26,15 @@ describe("FDE remote store", () => {
       writes += 1;
       if (writes === 1) return Response.json({ error: "state version conflict" }, { status: 409 });
       expect(body.expectedVersion).toBe(1);
-      expect(body.state.watcherNote?.text).toBe("remote mutation");
+      expect(body.state.digestRecipients).toEqual(["remote@example.com"]);
       return Response.json({ state: body.state, version: 2, updatedAt: "2026-07-22T00:00:01Z" });
     }) as typeof fetch;
 
     const store = new RemoteDataStore("brand-studio:live", fetchFn);
     const result = await store.updateState((draft) => {
-      draft.watcherNote = { text: "remote mutation", generatedAt: "2026-07-22T00:00:00Z" };
+      draft.digestRecipients = ["remote@example.com"];
     });
-    expect(result.watcherNote?.text).toBe("remote mutation");
+    expect(result.digestRecipients).toEqual(["remote@example.com"]);
     expect(reads).toBe(2);
     expect(writes).toBe(2);
   });
@@ -129,11 +129,11 @@ describe("FDE remote state writes", () => {
 
     const store = new RemoteDataStore("tenant", fetchFn);
     const result = await store.updateState((draft) => {
-      draft.watcherNote = { text: "small write", generatedAt: "2026-11-19T00:00:00Z" };
+      draft.digestRecipients = ["small@example.com"];
     });
 
     expect(seen.body?.history).toBe("unchanged");
-    expect(seen.body?.state.watcherNote?.text).toBe("small write");
+    expect(seen.body?.state.digestRecipients).toEqual(["small@example.com"]);
     expect(seen.body?.state.pages[0].history).toEqual([]);
     expect(result.pages[0].history).toEqual(page.history);
   });
@@ -154,7 +154,7 @@ describe("FDE remote state writes", () => {
 
     const store = new RemoteDataStore("tenant", fetchFn);
     await store.updateState((draft) => {
-      draft.watcherNote = { text: "legacy write", generatedAt: "2026-11-19T00:00:00Z" };
+      draft.digestRecipients = ["legacy@example.com"];
     });
 
     expect(seen.body?.history).toBeUndefined();

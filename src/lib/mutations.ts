@@ -49,14 +49,12 @@ export function setPageFlag(id: string, flag: Flag, dataStore: DataStore = getSt
     if (capacityError) throw new Error(`setPageFlag: ${capacityError}`);
     state.pages = changePageFlagOrder(state.pages, id, flag);
     ensureCollectionOffsets(state.pages);
-    delete state.watcherNote;
   }, dataStore);
 }
 
 export function setPageOrder(pageIds: ReadonlyArray<string>, dataStore: DataStore = getStore()): Promise<AppState> {
   return withState((state) => {
     state.pages = applyWatchlistPageOrder(state.pages, pageIds);
-    delete state.watcherNote;
   }, dataStore);
 }
 
@@ -70,7 +68,6 @@ export function setPageTitle(id: string, value: string, dataStore: DataStore = g
     for (const rec of state.recs) {
       if (rec.pageId === id) rec.pageTitle = title;
     }
-    delete state.watcherNote;
   }, dataStore);
 }
 
@@ -171,7 +168,6 @@ export function setNativeElementApplicability(
       };
     }
     page.nativeElementControls = controls;
-    delete state.watcherNote;
   }, dataStore);
 }
 
@@ -267,7 +263,6 @@ export function setSensitivity(
     for (const page of state.pages) {
       page.status = pageTrend(page, "mobile", normalizePerformanceThresholds(state.performanceThresholds));
     }
-    delete state.watcherNote;
   }, dataStore);
 }
 
@@ -366,7 +361,6 @@ export function removePage(id: string, dataStore: DataStore = getStore()): Promi
     state.pages = state.pages.filter((p) => p.id !== id);
     state.recs = state.recs.filter((r) => r.pageId !== id);
     state.followUps = (state.followUps ?? []).filter((f) => f.pageId !== id);
-    delete state.watcherNote;
   }, dataStore);
 }
 
@@ -589,6 +583,5 @@ export function addPage(input: NewPageInput, dataStore: DataStore = getStore()):
       pendingPage(`p-${randomUUID()}`, title, url, flag),
     ]);
     ensureCollectionOffsets(state.pages);
-    delete state.watcherNote;
   }, dataStore);
 }

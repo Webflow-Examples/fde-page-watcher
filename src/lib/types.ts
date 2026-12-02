@@ -927,14 +927,6 @@ export interface Audit {
   webflow: WebflowPerformanceClassification;
 }
 
-/** The Watcher's Claude-written dashboard narrative, refreshed once per nightly run. */
-export interface WatcherNote {
-  text: string;
-  generatedAt: string; // ISO
-  /** Guards the UI from showing prose generated with an obsolete summary model. */
-  modelVersion?: number;
-}
-
 /** Server-owned project metadata persisted in the private admin tenant. */
 export interface ManagedProjectRecord {
   id: string;
@@ -1058,7 +1050,6 @@ export interface AppState {
   measurementIncident?: MeasurementIncident;
   jobs?: CollectionJob[];
   followUps?: FollowUp[];
-  watcherNote?: WatcherNote;
   /** Present only in the private admin registry state, never in project state. */
   managedProjects?: ManagedProjectRecord[];
   /** Present only in the private admin registry state. */

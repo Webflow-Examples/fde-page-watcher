@@ -70,7 +70,7 @@ export function normalizeState(state: AppState): AppState {
   normalizeSensitivitySettings(state);
   state.digestCadence = normalizeDigestCadence(state.digestCadence);
   state.digestRecipients = normalizeDigestRecipients(state.digestRecipients);
-  if (normalizeWatchCapacity(state.pages)) delete state.watcherNote;
+  normalizeWatchCapacity(state.pages);
   state.pages = sortWatchlistPages(state.pages);
   for (const page of state.pages) {
     // Older pending records carried a zero-filled placeholder baseline. The

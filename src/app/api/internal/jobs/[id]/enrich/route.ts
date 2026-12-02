@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { authorizeInternalRequest, internalProjectStore } from "@/lib/internalAccess";
-import { enrichRecommendations, generateWatcherNote } from "@/lib/collector";
+import { enrichRecommendations } from "@/lib/collector";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,10 +18,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (job.state !== "succeeded") return NextResponse.json({ error: "job is not complete" }, { status: 409 });
   if (job.enrichedAt) return NextResponse.json({ ok: true, coalesced: true });
   try {
-    await Promise.all([
-      enrichRecommendations(dataStore, job.pageId),
-      generateWatcherNote(dataStore, new Date()),
-    ]);
+    await enrichRecommendations(dataStore, job.pageId);
     await dataStore.updateState((draft) => {
       const current = (draft.jobs ?? []).find((item) => item.id === id);
       if (current?.state === "succeeded") {
