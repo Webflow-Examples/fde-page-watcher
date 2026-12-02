@@ -514,14 +514,18 @@ export async function reconcileCollectionJobs(options: ReconcileCollectionOption
   const dataStore = options.dataStore ?? getStore();
   const fetchFn = options.fetchFn ?? fetch;
   const snapshot = await dataStore.getState();
+  // Every state read hydrates the history table on the collector's database,
+  // so the loop returns the freshest state it already holds instead of reading
+  // the whole project again once nothing changed.
+  let latest = snapshot;
   const active = (snapshot.jobs ?? []).filter((job) => ACTIVE_STATES.has(job.state));
-  if (active.length === 0) return snapshot;
+  if (active.length === 0) return latest;
 
   let config: CollectorConfig;
   try {
     config = requireCollectorConfig(options);
   } catch {
-    return snapshot;
+    return latest;
   }
   const baseUrl = collectorBaseUrl(config.collectorUrl);
 
@@ -540,7 +544,7 @@ export async function reconcileCollectionJobs(options: ReconcileCollectionOption
         // The collector writes the richer waiting_for_evidence state and its
         // nextRetryAt directly. Do not flatten that durable sleep back to running.
         if (job.state !== "running" && job.state !== "waiting_for_evidence") {
-          await markCollectionJob(job.id, "running", { dataStore });
+          latest = await markCollectionJob(job.id, "running", { dataStore });
         }
         return;
       }
@@ -554,14 +558,14 @@ export async function reconcileCollectionJobs(options: ReconcileCollectionOption
       if (!Number.isFinite(Date.parse(statusValue.output.capturedAt))) {
         throw new TerminalCollectorError("Collector result has an invalid capture timestamp");
       }
-      if (job.state !== "running") await markCollectionJob(job.id, "running", { dataStore });
+      if (job.state !== "running") latest = await markCollectionJob(job.id, "running", { dataStore });
 
       const [mobile, desktop] = await Promise.all(STRATEGIES.map((strategy) => collectorJson(
         fetchFn,
         `${baseUrl}/jobs/${encodeURIComponent(workflowId)}/reports/${strategy}?tenant=${encodeURIComponent(dataStore.tenant)}`,
         config.collectorSecret,
       )));
-      await commitCollectionResult(statusValue.output, { strategies: { mobile, desktop } }, dataStore);
+      latest = await commitCollectionResult(statusValue.output, { strategies: { mobile, desktop } }, dataStore);
       options.onCommitted?.(job.id);
 
       // The result now exists in the app's R2 bucket. Collector staging data is
@@ -572,7 +576,7 @@ export async function reconcileCollectionJobs(options: ReconcileCollectionOption
       }).catch(() => undefined);
     } catch (error) {
       if (error instanceof TerminalCollectorError) {
-        await failCollectionJob(job.id, error, dataStore);
+        latest = await failCollectionJob(job.id, error, dataStore);
         return;
       }
       logError("collection.reconcile", {
@@ -583,7 +587,7 @@ export async function reconcileCollectionJobs(options: ReconcileCollectionOption
     }
   }));
 
-  return dataStore.getState();
+  return latest;
 }
 
 /** Run optional AI and outbound notification work only after one authoritative result is committed. */

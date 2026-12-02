@@ -50,11 +50,16 @@ export async function GET(request: Request) {
     housekeepingFailed("reconcile", error);
     return null;
   });
-  const recovered = await recoverStaleRuns(dataStore).catch(async (error) => {
+  // Recovery reuses the state reconciliation just read. Without it this poll
+  // read the whole project again, and each read hydrates the history table.
+  const recovered = await recoverStaleRuns(dataStore, new Date(), reconciled ?? undefined).catch((error) => {
     housekeepingFailed("recover", error);
-    // A read that still works is better than a 500; one that does not is a
-    // real storage failure and is allowed to reach the caller.
-    return reconciled ?? await dataStore.getState();
+    // A readable snapshot from reconciliation can still serve the page. If
+    // reconciliation could not read the project, recovery has just tried that
+    // read again; a third immediate attempt only piles load onto a database
+    // that is already answering "overloaded". Let the client poll retry.
+    if (reconciled) return reconciled;
+    throw error;
   });
   const now = new Date();
   const ready = (recovered.jobs ?? []).filter((job) => {

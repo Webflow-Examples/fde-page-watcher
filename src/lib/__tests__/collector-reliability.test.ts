@@ -159,6 +159,17 @@ describe("run identity and recovery", () => {
     expect(recovered.pages[0].runState).toBe("waiting_for_evidence");
   });
 
+  it("reuses a caller's fresh snapshot instead of reading the project again", async () => {
+    const store = await dataStore();
+    const snapshot = await store.getState();
+    const read = vi.spyOn(store, "getState");
+
+    const recovered = await recoverStaleRuns(store, new Date("2026-08-03T10:20:00.000Z"), snapshot);
+
+    expect(read).not.toHaveBeenCalled();
+    expect(recovered).toBe(snapshot);
+  });
+
   it("preserves and repairs a Workflow waiting for its scheduled evidence retry", async () => {
     const store = await dataStore();
     await store.updateState((state) => {

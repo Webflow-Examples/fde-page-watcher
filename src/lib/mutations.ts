@@ -484,10 +484,20 @@ function recoveryNeedsWrite(state: AppState, now: Date): boolean {
   return false;
 }
 
-/** Convert abandoned active runs into an observable failed state for polling. */
-export async function recoverStaleRuns(dataStore: DataStore = getStore(), now: Date = new Date()): Promise<AppState> {
-  const snapshot = await dataStore.getState();
-  if (!recoveryNeedsWrite(snapshot, now)) return snapshot;
+/**
+ * Convert abandoned active runs into an observable failed state for polling.
+ *
+ * `snapshot` lets a caller that has just read the project skip the read when
+ * recovery has nothing to repair. Every read hydrates the collector's history
+ * table, and `/api/state` used to read the whole project three times per poll.
+ */
+export async function recoverStaleRuns(
+  dataStore: DataStore = getStore(),
+  now: Date = new Date(),
+  snapshot?: AppState,
+): Promise<AppState> {
+  const current = snapshot ?? await dataStore.getState();
+  if (!recoveryNeedsWrite(current, now)) return current;
   return withState((state) => {
     for (const page of state.pages) {
       const job = (state.jobs ?? []).find((item) =>

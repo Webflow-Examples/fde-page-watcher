@@ -334,6 +334,23 @@ describe("durable collection jobs", () => {
     expect(state.pages[0].runState).toBe("waiting_for_evidence");
   });
 
+  it("reads the project once when reconciliation changes nothing", async () => {
+    const dataStore = await store();
+    await enqueueCollectionJob("page", "run", { dataStore, id: "running-job" });
+    await markCollectionJob("running-job", "running", { dataStore, workflowId: "running-job" });
+    const read = vi.spyOn(dataStore, "getState");
+
+    const state = await reconcileCollectionJobs({
+      dataStore,
+      fetchFn: vi.fn(async () => Response.json({ status: "running" })) as typeof fetch,
+      collectorUrl: "https://collector.example.test/jobs",
+      collectorSecret: "shared-secret",
+    });
+
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(state.jobs?.[0].state).toBe("running");
+  });
+
   it("keeps transient collector outages retryable and surfaces terminal Workflow errors", async () => {
     const dataStore = await store();
     await enqueueCollectionJob("page", "run", { dataStore, id: "retry-job" });
