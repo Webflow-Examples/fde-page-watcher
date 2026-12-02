@@ -68,8 +68,8 @@ All are optional for local development — the app runs without them.
 | `SLACK_WEBHOOK_URL`          | Incoming Slack webhook for 2/7/30-day follow-up reports.                                                  |
 | `PSI_MOCK`                   | Local-only deterministic scores instead of PSI.                                                               |
 | `PSI_RUNS`                   | Samples per strategy (1–5, default 5).                                                                         |
-| `ANTHROPIC_API_KEY`          | Enables post-commit recommendation explanations and Watcher narratives on the app.                           |
-| `ANTHROPIC_MOCK`             | Uses deterministic placeholder AI text without making Anthropic requests.                                    |
+| `OPENROUTER_API_KEY`         | Enables post-commit recommendation explanations on the app.                                                  |
+| `OPENROUTER_MOCK`            | Uses deterministic placeholder AI text without making OpenRouter requests.                                   |
 | `ORA_SCAN_ENABLED`           | Collector gate for outbound external agent audits. Defaults to `false`; a project must also opt in.            |
 | `ORA_SCAN_API_KEY`           | Optional Ora partner key. Absent means keyless operation on the shared public quota.                          |
 | `WEBFLOW_TOKEN_ENCRYPTION_KEY` | Collector-only base64 AES-256 key used to encrypt tenant Webflow site tokens before D1 persistence.         |
@@ -189,9 +189,8 @@ Put these in `.env.local`.
 - **Background execution** — Cloudflare Workflows own production execution.
   The local runner uses Next.js `after()` only for development.
 - **Post-commit enrichment** — after the scores/raw reports are safely stored,
-  optional Anthropic recommendation explanations, Watcher narrative refreshes,
-  webhook alerts, and due Slack follow-ups cannot roll back or mislabel a successful
-  collection.
+  optional OpenRouter recommendation explanations, webhook alerts, and due
+  Slack follow-ups cannot roll back or mislabel a successful collection.
 - **Webflow Enterprise activity** — Settings can connect one Enterprise site
   per tenant with a site token scoped to `sites:read`, `site_activity:read`,
   `pages:read`, `assets:read`, and `cms:read`. The collector validates every

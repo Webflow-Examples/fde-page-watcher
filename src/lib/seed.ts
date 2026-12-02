@@ -656,10 +656,6 @@ export function buildSeedState(now = new Date()): AppState {
       { id: "demo-followup-pending", pageId: "designer", markerId: "task:designer:uses-responsive-images", markerText: "Completed: Images were bigger than the space they fill", markerDate: dateKey(isoAt(anchor, -8)), interval: "30d", dueISO: isoAt(anchor, 22), sent: false, attempts: 0 },
       { id: "demo-followup-retry", pageId: "pricing", markerId: "task:pricing:crux-field-only-lcp", markerText: "Completed: The main content still takes too long for real visitors", markerDate: dateKey(isoAt(anchor, -5)), interval: "2d", dueISO: isoAt(anchor, -3), sent: false, attempts: 1, lastAttemptISO: isoAt(anchor, -3, 1), lastHttpStatus: 429, lastError: "rate_limited", retryAfterISO: isoAt(anchor, 2) },
     ],
-    watcherNote: {
-      text: "Pricing is the clearest sustained regression, while Designer and Hosting are improving. Two nights of readings were left out as a confirmed problem at the testing service, and real visitors to Hosting are waiting longer for a tap to register even though the nightly test finds nothing wrong.",
-      generatedAt: isoAt(anchor, 0, 0.5), modelVersion: 2,
-    },
   };
 
   for (const watchedPage of pages) {

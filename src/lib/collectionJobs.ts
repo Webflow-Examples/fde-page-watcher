@@ -3,7 +3,6 @@ import { collect } from "./psi";
 import { scanPageContent } from "./agentReadiness";
 import {
   enrichRecommendations,
-  generateWatcherNote,
   insertRecommendations,
   notifyCollectionJob,
   processFollowUps,
@@ -598,10 +597,7 @@ export async function finalizeCollectionJob(jobId: string, dataStore: DataStore 
 
   if (!job.enrichedAt) {
     try {
-      await Promise.all([
-        enrichRecommendations(dataStore, job.pageId),
-        generateWatcherNote(dataStore, new Date()),
-      ]);
+      await enrichRecommendations(dataStore, job.pageId);
       await dataStore.updateState((draft) => {
         const current = (draft.jobs ?? []).find((item) => item.id === job.id);
         if (current?.state === "succeeded") {
