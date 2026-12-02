@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { culpritEvidenceTrends, summarizeCulpritEvidence } from "../culpritEvidence";
+import { culpritEvidenceTrends, mergeCulpritEvidence, summarizeCulpritEvidence } from "../culpritEvidence";
 import type { CulpritEvidence, Night } from "../types";
 
 const score = { m: 80, lo: 78, hi: 82 };
@@ -86,6 +86,16 @@ describe("culprit evidence", () => {
     expect(serialized).not.toContain("customer-secret");
     expect(serialized).not.toContain("private campaign");
     expect(serialized).not.toContain("selector");
+  });
+
+  it("merges per-run captures to the same medians as one combined summary", () => {
+    const combined = summarizeCulpritEvidence([report(0), report(20)]);
+    const merged = mergeCulpritEvidence([
+      summarizeCulpritEvidence([report(0)]),
+      summarizeCulpritEvidence([report(20)]),
+    ]);
+
+    expect(merged).toEqual(combined);
   });
 
   it("excludes warned reports and derives snapshot deltas from retained history", () => {

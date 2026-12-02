@@ -131,6 +131,27 @@ export function summarizePsiMeasurements(raws: unknown[] = []): PsiMeasurementCo
   };
 }
 
+function medianDefined(values: Array<number | undefined>): number | undefined {
+  const usable = values.filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+  return usable.length ? median(usable) : undefined;
+}
+
+/** Combine per-run measurement summaries into the same median shape. */
+export function mergePsiMeasurements(contexts: PsiMeasurementContext[]): PsiMeasurementContext {
+  const field = (key: Exclude<keyof PsiMeasurementContext, "lighthouseVersion">) =>
+    medianDefined(contexts.map((context) => context[key]));
+  return {
+    lighthouseVersion: contexts.find((context) => context.lighthouseVersion)?.lighthouseVersion,
+    medianBenchmarkIndex: field("medianBenchmarkIndex"),
+    medianFirstContentfulPaint: field("medianFirstContentfulPaint"),
+    medianTotalBlockingTime: field("medianTotalBlockingTime"),
+    medianLargestContentfulPaint: field("medianLargestContentfulPaint"),
+    medianSpeedIndex: field("medianSpeedIndex"),
+    medianCumulativeLayoutShift: field("medianCumulativeLayoutShift"),
+    medianServerResponseTime: field("medianServerResponseTime"),
+  };
+}
+
 async function sha256(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return [...new Uint8Array(digest)]

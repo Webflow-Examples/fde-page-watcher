@@ -1,3 +1,4 @@
+import type { CollectResult } from "../src/lib/psiCore";
 import type { Strategy } from "../src/lib/types";
 
 /**
@@ -39,25 +40,38 @@ export function legacyAttemptReportKey(jobId: string, strategy: Strategy, attemp
 }
 
 /**
- * Read the raw reports for attempts that succeeded.
+ * Read the raw reports for attempts that succeeded, as JSON text.
  *
- * The Workflow's attempt counter includes failed PSI requests, and a failed
- * attempt writes no raw. Reading `1..attempts` therefore asks R2 for keys that
- * never existed and logs a 404 for each. The compact runs name the attempts
- * that succeeded, so only those are read.
+ * The Workflow only needs these bytes to store the report; parsing every
+ * report again here was the largest allocation in the aggregate step, and
+ * the summaries are computed per attempt before the report is written.
  */
-export async function stagedAttemptRaws(
+export async function stagedAttemptRawText(
   env: Env,
   tenant: string,
   jobId: string,
   strategy: Strategy,
   attempts: readonly number[],
-): Promise<unknown[]> {
-  const raws: unknown[] = [];
+): Promise<string> {
+  const texts: string[] = [];
   for (const attempt of attempts) {
     const object = await env.REPORTS.get(attemptReportKey(tenant, jobId, strategy, attempt))
       ?? await env.REPORTS.get(legacyAttemptReportKey(jobId, strategy, attempt));
-    if (object) raws.push(await object.json());
+    if (object) texts.push(await object.text());
   }
-  return raws;
+  return texts.join(",");
+}
+
+/**
+ * Put the raw report texts into the aggregate result without parsing them.
+ *
+ * `result.raws` is empty because the workflow passes no parsed raws to
+ * `aggregatePsiRuns`; the array is spliced back in as text so the stored
+ * report keeps the shape the app expects.
+ */
+export function aggregateReportJson(result: CollectResult, rawText: string): string {
+  const base = JSON.stringify(result);
+  const empty = '"raws":[]}';
+  if (!base.endsWith(empty)) throw new Error("aggregate report shape changed");
+  return `${base.slice(0, -empty.length)}"raws":[${rawText}]}`;
 }

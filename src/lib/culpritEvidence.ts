@@ -230,14 +230,8 @@ function medianOptional(values: Array<number | undefined>): number | undefined {
   return usable.length ? median(usable) : undefined;
 }
 
-/** Summarize only warning-free reports into a compact median evidence snapshot. */
-export function summarizeCulpritEvidence(raws: unknown[] = []): CulpritEvidence[] {
-  const uniqueRaws = raws.filter((raw, index) => {
-    const fetchTime = record(record(raw)?.lighthouseResult)?.fetchTime;
-    if (typeof fetchTime !== "string" || !fetchTime.trim()) return true;
-    return raws.findIndex((candidate) => record(record(candidate)?.lighthouseResult)?.fetchTime === fetchTime) === index;
-  });
-  const captures = uniqueRaws.map(extractOne);
+/** Merge per-run captures, taking the median of each fact across runs. */
+export function mergeCulpritEvidence(captures: CulpritEvidence[][]): CulpritEvidence[] {
   const auditIds = new Set(captures.flatMap((capture) => capture.map((item) => item.auditId)));
   return [...auditIds].map((auditId): CulpritEvidence => {
     const observations = captures.flatMap((capture) => capture.filter((item) => item.auditId === auditId));
@@ -271,6 +265,16 @@ export function summarizeCulpritEvidence(raws: unknown[] = []): CulpritEvidence[
     } : undefined;
     return { auditId, title: source.title, facts, sources: sources.length ? sources : undefined, lcpElement, sampleRuns: observations.length };
   });
+}
+
+/** Summarize only warning-free reports into a compact median evidence snapshot. */
+export function summarizeCulpritEvidence(raws: unknown[] = []): CulpritEvidence[] {
+  const uniqueRaws = raws.filter((raw, index) => {
+    const fetchTime = record(record(raw)?.lighthouseResult)?.fetchTime;
+    if (typeof fetchTime !== "string" || !fetchTime.trim()) return true;
+    return raws.findIndex((candidate) => record(record(candidate)?.lighthouseResult)?.fetchTime === fetchTime) === index;
+  });
+  return mergeCulpritEvidence(uniqueRaws.map(extractOne));
 }
 
 export interface CulpritEvidenceTrend {
