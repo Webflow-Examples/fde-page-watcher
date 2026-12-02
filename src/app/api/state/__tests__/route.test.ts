@@ -90,6 +90,20 @@ describe("GET /api/state", () => {
     expect(recoverStaleRuns).toHaveBeenCalledWith(dataStore, expect.any(Date), state);
   });
 
+  it("does not read the project a third time when recovery also fails", async () => {
+    const state = buildInitialState("live");
+    const dataStore = store(state);
+    projectStore.mockResolvedValue(dataStore);
+    reconcileCollectionJobs.mockRejectedValue(new Error("D1 overloaded"));
+    recoverStaleRuns.mockRejectedValue(new Error("D1 overloaded"));
+    const read = vi.spyOn(dataStore, "getState");
+
+    const { GET } = await import("../route");
+
+    await expect(GET(request())).rejects.toThrow("D1 overloaded");
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("still fails when the state itself cannot be read", async () => {
     projectStore.mockResolvedValue(store(null));
     reconcileCollectionJobs.mockRejectedValue(new Error("storage unavailable"));
