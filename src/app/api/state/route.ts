@@ -50,7 +50,9 @@ export async function GET(request: Request) {
     housekeepingFailed("reconcile", error);
     return null;
   });
-  const recovered = await recoverStaleRuns(dataStore).catch(async (error) => {
+  // Recovery reuses the state reconciliation just read. Without it this poll
+  // read the whole project again, and each read hydrates the history table.
+  const recovered = await recoverStaleRuns(dataStore, new Date(), reconciled ?? undefined).catch(async (error) => {
     housekeepingFailed("recover", error);
     // A read that still works is better than a 500; one that does not is a
     // real storage failure and is allowed to reach the caller.

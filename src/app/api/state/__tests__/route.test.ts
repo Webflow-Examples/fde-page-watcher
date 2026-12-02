@@ -77,6 +77,19 @@ describe("GET /api/state", () => {
     expect((await response.json() as { state: AppState }).state.pages).toHaveLength(state.pages.length);
   });
 
+  it("hands the reconciled state to recovery so the poll reads the project once", async () => {
+    const state = buildInitialState("live");
+    const dataStore = store(state);
+    projectStore.mockResolvedValue(dataStore);
+    reconcileCollectionJobs.mockResolvedValue(state);
+    recoverStaleRuns.mockResolvedValue(state);
+
+    const { GET } = await import("../route");
+    await GET(request());
+
+    expect(recoverStaleRuns).toHaveBeenCalledWith(dataStore, expect.any(Date), state);
+  });
+
   it("still fails when the state itself cannot be read", async () => {
     projectStore.mockResolvedValue(store(null));
     reconcileCollectionJobs.mockRejectedValue(new Error("storage unavailable"));
