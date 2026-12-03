@@ -103,7 +103,7 @@ describe("remote state protocol end to end", () => {
     const before = [...history.keys()].sort();
 
     const result = await store.updateState((draft) => {
-      draft.watcherNote = { text: "crossed the wire", generatedAt: "2026-11-19T00:00:00Z" };
+      draft.webhookUrl = "https://hooks.example.test/wire";
     });
 
     const body = JSON.parse(requests.at(-1)!.body!) as {
@@ -112,7 +112,7 @@ describe("remote state protocol end to end", () => {
     };
     expect(body.history).toBe("unchanged");
     expect(body.state.pages[0].history).toEqual([]);
-    expect(body.state.watcherNote?.text).toBe("crossed the wire");
+    expect(body.state.webhookUrl).toBe("https://hooks.example.test/wire");
     // The write no longer carries the nights, which are most of the snapshot.
     expect(requests.at(-1)!.body!.length).toBeLessThan(JSON.stringify(original).length / 2);
     expect([...history.keys()].sort()).toEqual(before);

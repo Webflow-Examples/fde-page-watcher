@@ -517,6 +517,7 @@ export async function reconcileCollectionJobs(options: ReconcileCollectionOption
   // so the loop returns the freshest state it already holds instead of reading
   // the whole project again once nothing changed.
   let latest = snapshot;
+  let mutations = 0;
   const active = (snapshot.jobs ?? []).filter((job) => ACTIVE_STATES.has(job.state));
   if (active.length === 0) return latest;
 
@@ -544,6 +545,7 @@ export async function reconcileCollectionJobs(options: ReconcileCollectionOption
         // nextRetryAt directly. Do not flatten that durable sleep back to running.
         if (job.state !== "running" && job.state !== "waiting_for_evidence") {
           latest = await markCollectionJob(job.id, "running", { dataStore });
+          mutations++;
         }
         return;
       }
@@ -557,7 +559,10 @@ export async function reconcileCollectionJobs(options: ReconcileCollectionOption
       if (!Number.isFinite(Date.parse(statusValue.output.capturedAt))) {
         throw new TerminalCollectorError("Collector result has an invalid capture timestamp");
       }
-      if (job.state !== "running") latest = await markCollectionJob(job.id, "running", { dataStore });
+      if (job.state !== "running") {
+        latest = await markCollectionJob(job.id, "running", { dataStore });
+        mutations++;
+      }
 
       const [mobile, desktop] = await Promise.all(STRATEGIES.map((strategy) => collectorJson(
         fetchFn,
@@ -565,6 +570,7 @@ export async function reconcileCollectionJobs(options: ReconcileCollectionOption
         config.collectorSecret,
       )));
       latest = await commitCollectionResult(statusValue.output, { strategies: { mobile, desktop } }, dataStore);
+      mutations++;
       options.onCommitted?.(job.id);
 
       // The result now exists in the app's R2 bucket. Collector staging data is
@@ -576,6 +582,7 @@ export async function reconcileCollectionJobs(options: ReconcileCollectionOption
     } catch (error) {
       if (error instanceof TerminalCollectorError) {
         latest = await failCollectionJob(job.id, error, dataStore);
+        mutations++;
         return;
       }
       logError("collection.reconcile", {
@@ -586,6 +593,12 @@ export async function reconcileCollectionJobs(options: ReconcileCollectionOption
     }
   }));
 
+  // When multiple jobs mutated state concurrently, whichever promise assigned
+  // `latest` last can predate another job's commit; re-read once to return the
+  // unified post-reconcile snapshot.
+  if (active.length > 1 && mutations > 1) {
+    return dataStore.getState();
+  }
   return latest;
 }
 

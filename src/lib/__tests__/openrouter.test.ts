@@ -81,6 +81,30 @@ describe("OpenRouter text generation", () => {
     });
   });
 
+  it("does not retry non-retryable 4xx responses", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "bad-key");
+    vi.stubEnv("OPENROUTER_MOCK", "");
+    const fetchFn = vi.fn(async () => new Response("unauthorized", { status: 401 })) as unknown as typeof fetch;
+    vi.stubGlobal("fetch", fetchFn);
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    expect(await generateText("prompt")).toBeNull();
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses OPENROUTER_MODEL when configured", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "test-key");
+    vi.stubEnv("OPENROUTER_MODEL", "anthropic/claude-sonnet-4");
+    vi.stubEnv("OPENROUTER_MOCK", "");
+    const fetchFn = reply("ok");
+    vi.stubGlobal("fetch", fetchFn);
+
+    expect(await generateText("prompt")).toBe("ok");
+    const init = (fetchFn as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls[0][1];
+    expect(JSON.parse(String(init.body)).model).toBe("anthropic/claude-sonnet-4");
+  });
+
   it("returns deterministic mock text without a request", async () => {
     vi.stubEnv("OPENROUTER_MOCK", "1");
     const fetchFn = reply("unused");

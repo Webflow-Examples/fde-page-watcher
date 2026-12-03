@@ -290,6 +290,37 @@ describe("a remediation whose steps changed after a decision", () => {
     expect(issue.strandedDecision).toBe(true);
   });
 
+  it("clears strandedDecision once a newer decision is recorded on the current plan", () => {
+    const first = plan(["Open the page matrix.", "Delete the row."], AT);
+    const second = plan(["A different step."], LATER);
+    const third = plan(["Yet another step."], "2026-08-27T09:00:00.000Z");
+    const firstKey = remediationKey(only(issueCasesFrom(stateWith([first]))));
+    const secondKey = remediationKey(only(issueCasesFrom(stateWith([first, second]))));
+    const acceptedFirst: CaseDecisionRecord = {
+      decision: "accept",
+      remediationKey: firstKey,
+      cause: "unused-javascript",
+      at: AT,
+      by: PERSON,
+    };
+    const acceptedSecond: CaseDecisionRecord = {
+      decision: "accept",
+      remediationKey: secondKey,
+      cause: "unused-javascript",
+      at: "2026-08-26T09:00:00.000Z",
+      by: PERSON,
+    };
+
+    const redecided = only(issueCasesFrom(stateWith([first, second], [acceptedFirst, acceptedSecond])));
+    expect(redecided.state).toBe("todo");
+    expect(redecided.strandedDecision).toBeUndefined();
+
+    // If the plan moves again later, the new decision becomes stranded too.
+    const movedAgain = only(issueCasesFrom(stateWith([first, second, third], [acceptedFirst, acceptedSecond])));
+    expect(movedAgain.state).toBe("new");
+    expect(movedAgain.strandedDecision).toBe(true);
+  });
+
   it("leaves an entry it cannot attribute alone rather than guessing", () => {
     // Written before `cause` existed: no way to tell it is about this case, so
     // it neither applies nor invents a stranding.

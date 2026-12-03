@@ -103,4 +103,51 @@ describe("when a case was last checked", () => {
     });
     expect(crux.confirmedRuns).toBe(0);
   });
+
+  it("ignores a failed run's lastRunAt and falls back to the last successful PSI run", () => {
+    const failedWithPrevious = makePage({
+      id: "home",
+      runState: "failed",
+      lastRunAt: "2026-08-24T06:00:00.000Z",
+      lastPsiRunAt: { mobile: "2026-08-10T06:00:00.000Z" },
+    });
+    expect(lastCheckedAtFor(["home"], [failedWithPrevious])).toBe("2026-08-10T06:00:00.000Z");
+
+    const failedNeverSucceeded = makePage({
+      id: "pricing",
+      runState: "failed",
+      lastRunAt: "2026-08-24T06:00:00.000Z",
+    });
+    expect(lastCheckedAtFor(["pricing"], [failedNeverSucceeded])).toBeUndefined();
+  });
+
+  it("ignores excluded pages when computing a case's lastCheckedAt", () => {
+    const pages = [
+      makePage({ id: "home", lastRunAt: "2026-08-10T06:00:00.000Z" }),
+      makePage({ id: "pricing", lastRunAt: "2026-08-24T05:00:00.000Z" }),
+    ];
+    const [initial] = issueCasesFrom({
+      pages,
+      recs: [
+        makeRec({ key: "home:unused-javascript", pageId: "home" }),
+        makeRec({ key: "pricing:unused-javascript", pageId: "pricing", pageTitle: "Pricing" }),
+      ],
+    });
+    const [excluded] = issueCasesFrom({
+      pages,
+      recs: [
+        makeRec({ key: "home:unused-javascript", pageId: "home" }),
+        makeRec({ key: "pricing:unused-javascript", pageId: "pricing", pageTitle: "Pricing" }),
+      ],
+      caseDecisions: [{
+        decision: "exclude",
+        remediationKey: `steps:${initial.remediation.actionability}:${JSON.stringify(initial.remediation.steps)}`,
+        pageId: "pricing",
+        reason: "Intentional",
+        at: "2026-08-24T05:30:00.000Z",
+        by: { kind: "person", userId: "a@webflow.com" },
+      }],
+    });
+    expect(excluded.lastCheckedAt).toBe("2026-08-10T06:00:00.000Z");
+  });
 });

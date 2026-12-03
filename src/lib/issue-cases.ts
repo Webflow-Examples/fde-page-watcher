@@ -120,18 +120,33 @@ export function matchDecisions(
   const identity = remediationIdentity(key);
   const causeKey = cause ? `cause:${cause}` : undefined;
   const matched: CaseDecisionRecord[] = [];
-  let stranded = false;
-  for (const entry of decisions) {
+  let latestMatched: { at: string; index: number } | null = null;
+  let latestStranded: { at: string; index: number } | null = null;
+  const isNewer = (
+    candidate: { at: string; index: number },
+    current: { at: string; index: number } | null,
+  ) => current === null
+    || candidate.at > current.at
+    || (candidate.at === current.at && candidate.index > current.index);
+
+  for (let index = 0; index < decisions.length; index++) {
+    const entry = decisions[index];
+    const stamp = { at: entry.at, index };
     if (entry.remediationKey === key) {
       matched.push(entry);
+      if (isNewer(stamp, latestMatched)) latestMatched = stamp;
     } else if (causeKey && entry.remediationKey === causeKey && key.startsWith("steps:")) {
       matched.push(entry);
+      if (isNewer(stamp, latestMatched)) latestMatched = stamp;
     } else if (cause && entry.cause === cause) {
-      stranded = true;
+      if (isNewer(stamp, latestStranded)) latestStranded = stamp;
     } else if (remediationIdentity(entry.remediationKey) === identity) {
-      stranded = true;
+      if (isNewer(stamp, latestStranded)) latestStranded = stamp;
     }
   }
+  // A newer decision on the current remediation supersedes an older stranded
+  // entry: once the reader has decided again, the case stops asking.
+  const stranded = latestStranded !== null && isNewer(latestStranded, latestMatched);
   return { matched, stranded };
 }
 
@@ -325,7 +340,10 @@ export function issueCasesFrom(
    * already hold, and a second copy of it could disagree with them.
    */
   return applied.map((issue) => {
-    const lastCheckedAt = lastCheckedAtFor(issue.pageIds, state.pages);
+    const includedPageIds = issue.excludedPages
+      ? issue.pageIds.filter((pageId) => !issue.excludedPages?.[pageId])
+      : issue.pageIds;
+    const lastCheckedAt = lastCheckedAtFor(includedPageIds, state.pages);
     return lastCheckedAt ? { ...issue, lastCheckedAt } : issue;
   });
 }
