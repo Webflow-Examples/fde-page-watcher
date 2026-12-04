@@ -234,4 +234,28 @@ describe("a collection waiting for evidence", () => {
     expect(fetchFn).toHaveBeenCalledTimes(3);
     stop();
   });
+
+  it("stays at the steady interval instead of polling every second when a waiting job is overdue", async () => {
+    vi.useFakeTimers();
+    const retry = "2026-12-01T03:00:00.000Z";
+    // Past both nextRetryAt and the 2-hour recovery grace window.
+    vi.setSystemTime(new Date(Date.parse(retry) + 3 * 60 * 60 * 1000));
+    let current = waitingState(retry);
+    const fetchFn = vi.fn(async () => Response.json({ state: current }));
+
+    const stop = startCollectionPolling({
+      url: "/api/state",
+      fetchFn,
+      getState: () => current,
+      onState: (next) => { current = next; },
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    stop();
+  });
 });

@@ -25,23 +25,47 @@ export const STALE_AFTER_DAYS = 7;
 
 const DAY_MS = 86_400_000;
 
+export interface PageRecencySource {
+  id: string;
+  lastRunAt?: string;
+  runState?: string;
+  lastPsiRunAt?: { mobile?: string; desktop?: string };
+  history?: readonly { iso?: string }[];
+}
+
+function successfulRunAt(page: PageRecencySource | undefined): string | undefined {
+  if (!page) return undefined;
+  const candidates: string[] = [];
+  if (page.lastPsiRunAt?.mobile) candidates.push(page.lastPsiRunAt.mobile);
+  if (page.lastPsiRunAt?.desktop) candidates.push(page.lastPsiRunAt.desktop);
+  if (page.runState !== "failed" && page.lastRunAt) {
+    candidates.push(page.lastRunAt);
+  } else if (page.history) {
+    for (const night of page.history) {
+      if (night.iso) candidates.push(night.iso);
+    }
+  }
+  return candidates.sort().at(-1);
+}
+
 /**
  * The latest successful run among the pages a case covers.
  *
- * Only `lastRunAt` counts: an agent or CrUX run time is a different reading and
- * would let a case look checked when no Lighthouse collection has read it. A
- * page that has never run contributes nothing; when no page has, the answer is
- * undefined, which is not the same as "checked long ago" — rule 18.
+ * Failed run settlements also stamp `lastRunAt`, so when `runState === "failed"`
+ * we ignore `lastRunAt` and fall back to the latest committed PSI/history run.
+ * An agent or CrUX run time is a different reading and never counts here. A
+ * page that has never succeeded contributes nothing; when no page has, the
+ * answer is undefined, which is not the same as "checked long ago" — rule 18.
  */
 export function lastCheckedAtFor(
   pageIds: readonly string[],
-  pages: readonly { id: string; lastRunAt?: string }[],
+  pages: readonly PageRecencySource[],
 ): string | undefined {
   const byId = new Map(pages.map((page) => [page.id, page]));
   return pageIds
     .flatMap((pageId) => {
-      const lastRunAt = byId.get(pageId)?.lastRunAt;
-      return lastRunAt ? [lastRunAt] : [];
+      const checkedAt = successfulRunAt(byId.get(pageId));
+      return checkedAt ? [checkedAt] : [];
     })
     .sort()
     .at(-1);

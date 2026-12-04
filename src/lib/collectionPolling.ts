@@ -158,20 +158,26 @@ export function startCollectionPolling(options: CollectionPollerOptions): () => 
   function scheduleNext() {
     const state = options.getState();
     if (stopped || !hasActiveCollections(state)) return;
-    const wakeup = nextCollectionWakeup(state, Date.now());
+    const now = Date.now();
+    const wakeup = nextCollectionWakeup(state, now);
     // The scheduled retry can be hours away, but a Workflow may finish early
     // or lose its final write. Sleeping all the way to `nextRetryAt` left the
     // run button reading "waiting for evidence" after the scores had already
-    // arrived, so a visible tab checks at least once a minute.
+    // arrived, so a visible tab checks at least once a minute. Once the
+    // wakeup deadline has already passed (e.g. D1 is overloaded and recovery
+    // could not write), stay at `steadyIntervalMs` rather than hammering the
+    // server once a second.
     const delay = wakeup === null
       ? isVisible()
-        ? collectionPollInterval(Date.now() - startedAt, {
+        ? collectionPollInterval(now - startedAt, {
           initialIntervalMs,
           steadyIntervalMs,
           backoffAfterMs,
         })
         : steadyIntervalMs
-      : Math.min(Math.max(1000, wakeup - Date.now()), WAITING_EVIDENCE_POLL_MS);
+      : wakeup <= now
+        ? steadyIntervalMs
+        : Math.min(Math.max(1000, wakeup - now), WAITING_EVIDENCE_POLL_MS);
     timer = setTimeout(poll, delay);
   }
 
